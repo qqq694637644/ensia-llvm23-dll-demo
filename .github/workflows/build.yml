@@ -87,6 +87,14 @@ jobs:
           fetch-depth: 1
           persist-credentials: false
 
+      - name: Apply MSVC plugin export compatibility patch
+        if: steps.plugin-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          git -C third_party/ensia apply "$env:GITHUB_WORKSPACE/ci/ensia-llvm23-msvc-export.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
       - name: Install LLVM archive dependencies
         if: steps.plugin-cache.outputs.cache-hit != 'true'
         shell: pwsh
@@ -119,6 +127,8 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release `
             -DLLVM_DIR="$llvmDir" `
             -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
+            -DCMAKE_CXX_FLAGS="/GR- /O2" `
+            -DCMAKE_SHARED_LINKER_FLAGS="/EXPORT:llvmGetPassPluginInfo" `
             -DCMAKE_PROJECT_INCLUDE_BEFORE="$preload"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 

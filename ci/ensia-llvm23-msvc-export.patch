@@ -1,0 +1,20 @@
+diff --git a/obfuscation/Obfuscation.cpp b/obfuscation/Obfuscation.cpp
+--- a/obfuscation/Obfuscation.cpp
++++ b/obfuscation/Obfuscation.cpp
+@@ -1487,12 +1487,9 @@
+ 
+ // llvmGetPassPluginInfo must be a top-level C symbol (not in any namespace).
+-// On Windows, __declspec(dllexport) is required so the linker puts it in the
+-// DLL export table — LLVM_ATTRIBUTE_WEAK is a no-op on MSVC/clang-cl.
+-#ifdef _WIN32
+-extern "C" __declspec(dllexport)
+-#else
+-extern "C" LLVM_ATTRIBUTE_WEAK
+-#endif
++// LLVM 23.1.7 declares this entry point without dllexport. Defining it with
++// __declspec(dllexport) under MSVC triggers C2375, so keep the declaration
++// identical and let the linker export it via /EXPORT:llvmGetPassPluginInfo.
++extern "C" LLVM_ATTRIBUTE_WEAK
+ ::llvm::PassPluginLibraryInfo llvmGetPassPluginInfo() {
+   return llvm::getEnsiaPluginInfo();
+ }
