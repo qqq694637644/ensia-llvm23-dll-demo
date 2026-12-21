@@ -2,6 +2,11 @@ name: Build Ensia plugin with symbols
 
 on:
   workflow_dispatch:
+    inputs:
+      rebuild:
+        description: Rebuild the plugin even if the DLL and PDB are cached
+        type: boolean
+        default: false
 
 permissions:
   contents: read
@@ -9,6 +14,8 @@ permissions:
 env:
   LLVM_URL: https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/clang%2Bllvm-23.1.7-x86_64-pc-windows-msvc.tar.zst
   LLVM_SHA256: 525654af41500b4ead89a02f1657d23fc1351ffb3950a936155fd19bf77c5322
+  VCPKG_PORTS: zlib zstd libxml2
+  VCPKG_TRIPLET: x64-windows-static
   ENSIA_COMMIT: 3772106fc8b0c9a3c75942ac6390b634eccefeba
 
 jobs:
@@ -19,7 +26,25 @@ jobs:
       - name: Checkout demo repository
         uses: actions/checkout@v4
 
+      - name: Identify runner image
+        id: image
+        shell: pwsh
+        run: |
+          if (!$env:ImageVersion) { throw "Missing hosted runner image version" }
+          "version=$env:ImageVersion" >> $env:GITHUB_OUTPUT
+
+      # The workflow includes the pinned source, LLVM digest and all build flags.
+      # Only an exact match may skip compilation. Never mix DLLs and PDBs.
+      - name: Restore matching DLL and PDB
+        if: ${{ !inputs.rebuild }}
+        id: symbols
+        uses: actions/cache/restore@v5
+        with:
+          path: .cache/ensia-symbols
+          key: symbols-x64-${{ steps.image.outputs.version }}-${{ env.ENSIA_COMMIT }}-${{ hashFiles('.github/workflows/plugin-symbols.yml', 'ci/cmake-preload.cmake', 'ci/ensia-llvm23-msvc-export.patch') }}
+
       - name: Restore official LLVM 23.1.7 cache
+        if: steps.symbols.outputs.cache-hit != 'true'
         id: llvm-cache
         uses: actions/cache/restore@v4
         with:
@@ -27,7 +52,7 @@ jobs:
           key: llvm-23.1.7-windows-x64-msvc-official-v1
 
       - name: Download and extract official LLVM 23.1.7
-        if: steps.llvm-cache.outputs.cache-hit != 'true'
+        if: steps.symbols.outputs.cache-hit != 'true' && steps.llvm-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -52,18 +77,20 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Save official LLVM 23.1.7 cache
-        if: steps.llvm-cache.outputs.cache-hit != 'true'
+        if: steps.symbols.outputs.cache-hit != 'true' && steps.llvm-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: .toolchain/llvm-23.1.7
           key: llvm-23.1.7-windows-x64-msvc-official-v1
 
       - name: Export LLVM_ROOT
+        if: steps.symbols.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           "LLVM_ROOT=$env:GITHUB_WORKSPACE\.toolchain\llvm-23.1.7\clang+llvm-23.1.7-x86_64-pc-windows-msvc" >> $env:GITHUB_ENV
 
       - name: Checkout Ensia fork
+        if: steps.symbols.outputs.cache-hit != 'true'
         uses: actions/checkout@v4
         with:
           repository: qqq694637644/ensia
@@ -73,29 +100,56 @@ jobs:
           persist-credentials: false
 
       - name: Apply MSVC plugin export compatibility patch
+        if: steps.symbols.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           git -C third_party/ensia-symbols apply "$env:GITHUB_WORKSPACE/ci/ensia-llvm23-msvc-export.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # vcpkg checks package ABI hashes even after an exact Actions cache hit.
+      # Across runner updates only restore candidate archives, never installed files.
+      - name: Restore vcpkg binary packages
+        if: steps.symbols.outputs.cache-hit != 'true'
+        id: packages
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/vcpkg-archives
+          key: vcpkg-v1-${{ env.VCPKG_TRIPLET }}-${{ env.VCPKG_PORTS }}-${{ steps.image.outputs.version }}
+          restore-keys: |
+            vcpkg-v1-${{ env.VCPKG_TRIPLET }}-${{ env.VCPKG_PORTS }}-
+
       - name: Install LLVM archive dependencies
+        if: steps.symbols.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $vcpkg = Join-Path $env:VCPKG_INSTALLATION_ROOT "vcpkg.exe"
-          & $vcpkg install zlib zstd libxml2 --triplet x64-windows-static
+          $archives = Join-Path $env:RUNNER_TEMP "vcpkg-archives"
+          New-Item -ItemType Directory -Force -Path $archives | Out-Null
+          $env:VCPKG_BINARY_SOURCES = "clear;files,$archives,readwrite"
+          $ports = $env:VCPKG_PORTS.Split(' ')
+          & $vcpkg install @ports --triplet $env:VCPKG_TRIPLET
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $prefix = Join-Path $env:VCPKG_INSTALLATION_ROOT "installed\x64-windows-static"
+          $prefix = Join-Path $env:VCPKG_INSTALLATION_ROOT "installed\$env:VCPKG_TRIPLET"
           "CMAKE_PREFIX_PATH=$prefix" >> $env:GITHUB_ENV
           "VCPKG_STATIC_PREFIX=$prefix" >> $env:GITHUB_ENV
 
+      - name: Save vcpkg binary packages
+        if: steps.symbols.outputs.cache-hit != 'true' && steps.packages.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/vcpkg-archives
+          key: ${{ steps.packages.outputs.cache-primary-key }}
+
       - name: Use x64 MSVC environment
+        if: steps.symbols.outputs.cache-hit != 'true'
         uses: ilammy/msvc-dev-cmd@v1
         with:
           arch: x64
 
       - name: Build Ensia with PDB
+        if: steps.symbols.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -122,6 +176,22 @@ jobs:
           New-Item -ItemType Directory -Force -Path $out | Out-Null
           Copy-Item $dll.FullName (Join-Path $out "Ensia.dll") -Force
           Copy-Item $pdb.FullName (Join-Path $out "Ensia.pdb") -Force
+
+      - name: Check symbol pair
+        shell: pwsh
+        run: |
+          foreach ($name in "Ensia.dll", "Ensia.pdb") {
+            $file = Get-Item ".cache/ensia-symbols/$name" -ErrorAction Stop
+            if (!$file.Length) { throw "Empty $name" }
+            Get-FileHash $file.FullName -Algorithm SHA256 | Format-List
+          }
+
+      - name: Save matching DLL and PDB
+        if: ${{ !inputs.rebuild && steps.symbols.outputs.cache-hit != 'true' }}
+        uses: actions/cache/save@v5
+        with:
+          path: .cache/ensia-symbols
+          key: ${{ steps.symbols.outputs.cache-primary-key }}
 
       - name: Upload symbol plugin
         uses: actions/upload-artifact@v4
