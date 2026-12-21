@@ -30,6 +30,8 @@ add_executable(selftest tests/selftest.cpp)
 
 target_include_directories(demo_baseline PRIVATE src)
 target_include_directories(demo_obfuscated PRIVATE src)
+target_link_libraries(demo_baseline PRIVATE user32)
+target_link_libraries(demo_obfuscated PRIVATE user32)
 
 foreach(target demo_baseline demo_obfuscated selftest)
   target_compile_options(${target} PRIVATE /EHsc /utf-8 /D_CRT_SECURE_NO_WARNINGS)

@@ -1,3 +1,5 @@
+#include <windows.h>
+
 #include <cstdint>
 
 static volatile uint32_t g_side_effect = 0;
@@ -28,4 +30,10 @@ extern "C" __declspec(dllexport) int __cdecl DemoCompute(int a, int b) {
 extern "C" __declspec(dllexport) const char* __cdecl DemoBanner() {
   static const char banner[] = "Ensia LLVM 23 Win32 x86 DLL obfuscation demo";
   return banner;
+}
+
+extern "C" __declspec(dllexport) BOOL __cdecl DemoMessageBox(LPVOID, DWORD) {
+  ::MessageBoxA(nullptr, "Ensia LLVM 23 Win32 shellcode", "sRDI MessageBox",
+                MB_OK | MB_ICONINFORMATION);
+  return TRUE;
 }
