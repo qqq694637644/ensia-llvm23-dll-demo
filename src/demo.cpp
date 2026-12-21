@@ -1,24 +1,25 @@
 #include <cstdint>
 
+static volatile uint32_t g_side_effect = 0;
+
 extern "C" __declspec(dllexport) int __cdecl DemoCompute(int a, int b) {
   uint32_t x = static_cast<uint32_t>(a) ^ 0x13579BDFu;
   const uint32_t y = static_cast<uint32_t>(b);
 
-  // The volatile trip count keeps a real runtime loop in the final /O2 IR,
-  // which gives Ensia a multi-block function to flatten.
-  volatile uint32_t rounds = 8u + (y & 3u);
-  for (uint32_t i = 0; i < rounds; ++i) {
-    if ((i & 1u) == 0u) {
-      x = x * 3u + y + i;
-    } else {
-      x ^= y + i * 7u;
-    }
+  // Volatile stores keep both runtime branches in the final /O2 IR so the
+  // flattening pass sees a real multi-block CFG instead of one straight block.
+  if (a < b) {
+    x = x * 3u + y;
+    g_side_effect = x;
+  } else {
+    x ^= (y << 3) + 0x5A5A5A5Au;
+    g_side_effect = x ^ 1u;
   }
 
   if (((static_cast<uint32_t>(a) ^ y) & 1u) != 0u) {
-    x = (x >> 1) ^ 0x5A5A5A5Au;
+    x = (x >> 1) ^ 0x9E3779B9u;
   } else {
-    x = (x << 1) + 0x10203040u;
+    x = (x << 1) + 0x13579BDFu;
   }
 
   return static_cast<int>(x);
