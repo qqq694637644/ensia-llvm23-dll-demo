@@ -1,0 +1,133 @@
+name: Build Ensia plugin with symbols
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  LLVM_URL: https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/clang%2Bllvm-23.1.7-x86_64-pc-windows-msvc.tar.zst
+  LLVM_SHA256: 525654af41500b4ead89a02f1657d23fc1351ffb3950a936155fd19bf77c5322
+  ENSIA_COMMIT: 0aaeb5c40a8f95fcca9d33d3c415528ef730d326
+
+jobs:
+  build-symbols:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - name: Checkout demo repository
+        uses: actions/checkout@v4
+
+      - name: Restore official LLVM 23.1.7 cache
+        id: llvm-cache
+        uses: actions/cache/restore@v4
+        with:
+          path: .toolchain/llvm-23.1.7
+          key: llvm-23.1.7-windows-x64-msvc-official-v1
+
+      - name: Download and extract official LLVM 23.1.7
+        if: steps.llvm-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $archive = Join-Path $env:RUNNER_TEMP "llvm-23.1.7-win64.tar.zst"
+          Invoke-WebRequest -Uri $env:LLVM_URL -OutFile $archive
+          $actual = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $env:LLVM_SHA256.ToLowerInvariant()) {
+            throw "LLVM archive SHA256 mismatch: $actual"
+          }
+          $sevenZip = (Get-Command 7z -ErrorAction SilentlyContinue).Source
+          if (-not $sevenZip) { $sevenZip = "C:\Program Files\7-Zip\7z.exe" }
+          $stage = Join-Path $env:RUNNER_TEMP "llvm-23.1.7-stage"
+          if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          & $sevenZip x $archive "-o$stage" -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tar = Get-ChildItem $stage -Filter "*.tar" | Select-Object -First 1
+          if (-not $tar) { throw "LLVM tar payload not found" }
+          $dest = Join-Path $env:GITHUB_WORKSPACE ".toolchain\llvm-23.1.7"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          & $sevenZip x $tar.FullName "-o$dest" -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Save official LLVM 23.1.7 cache
+        if: steps.llvm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .toolchain/llvm-23.1.7
+          key: llvm-23.1.7-windows-x64-msvc-official-v1
+
+      - name: Export LLVM_ROOT
+        shell: pwsh
+        run: |
+          "LLVM_ROOT=$env:GITHUB_WORKSPACE\.toolchain\llvm-23.1.7\clang+llvm-23.1.7-x86_64-pc-windows-msvc" >> $env:GITHUB_ENV
+
+      - name: Checkout Ensia fork
+        uses: actions/checkout@v4
+        with:
+          repository: qqq694637644/ensia
+          ref: ${{ env.ENSIA_COMMIT }}
+          path: third_party/ensia-symbols
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Apply MSVC plugin export compatibility patch
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          git -C third_party/ensia-symbols apply "$env:GITHUB_WORKSPACE/ci/ensia-llvm23-msvc-export.patch"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Install LLVM archive dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $vcpkg = Join-Path $env:VCPKG_INSTALLATION_ROOT "vcpkg.exe"
+          & $vcpkg install zlib zstd libxml2 --triplet x64-windows-static
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $prefix = Join-Path $env:VCPKG_INSTALLATION_ROOT "installed\x64-windows-static"
+          "CMAKE_PREFIX_PATH=$prefix" >> $env:GITHUB_ENV
+          "VCPKG_STATIC_PREFIX=$prefix" >> $env:GITHUB_ENV
+
+      - name: Use x64 MSVC environment
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build Ensia with PDB
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $source = Join-Path $env:GITHUB_WORKSPACE "third_party\ensia-symbols"
+          $build = Join-Path $source "build-symbols"
+          $llvmDir = Join-Path $env:LLVM_ROOT "lib\cmake\llvm"
+          $preload = Join-Path $env:GITHUB_WORKSPACE "ci\cmake-preload.cmake"
+          cmake -S $source -B $build -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DLLVM_DIR="$llvmDir" `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
+            -DCMAKE_CXX_FLAGS="/EHsc /GR- /O2 /Zi /utf-8" `
+            -DCMAKE_SHARED_LINKER_FLAGS="/EXPORT:llvmGetPassPluginInfo /DEBUG" `
+            -DCMAKE_PROJECT_INCLUDE_BEFORE="$preload"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          cmake --build $build --target Ensia --parallel 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $dll = Get-ChildItem $build -Recurse -Filter "Ensia.dll" | Select-Object -First 1
+          $pdb = Get-ChildItem $build -Recurse -Filter "Ensia.pdb" | Select-Object -First 1
+          if (-not $dll) { throw "Ensia.dll was not produced" }
+          if (-not $pdb) { throw "Ensia.pdb was not produced" }
+          $out = Join-Path $env:GITHUB_WORKSPACE ".cache\ensia-symbols"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          Copy-Item $dll.FullName (Join-Path $out "Ensia.dll") -Force
+          Copy-Item $pdb.FullName (Join-Path $out "Ensia.pdb") -Force
+
+      - name: Upload symbol plugin
+        uses: actions/upload-artifact@v4
+        with:
+          name: ensia-llvm23-symbols
+          if-no-files-found: error
+          path: |
+            .cache/ensia-symbols/Ensia.dll
+            .cache/ensia-symbols/Ensia.pdb
