@@ -16,7 +16,7 @@ env:
   LLVM_SHA256: 525654af41500b4ead89a02f1657d23fc1351ffb3950a936155fd19bf77c5322
   VCPKG_PORTS: zlib zstd libxml2
   VCPKG_TRIPLET: x64-windows-static
-  ENSIA_COMMIT: 3772106fc8b0c9a3c75942ac6390b634eccefeba
+  ENSIA_COMMIT: 1d3af9f2b71a01c9b3afeb47818be6ebad5360da
 
 jobs:
   build-symbols:
