@@ -4,7 +4,11 @@ on:
   workflow_dispatch:
     inputs:
       rebuild:
-        description: Rebuild the plugin even if the DLL and PDB are cached
+        description: Relink the plugin using the compiler cache, bypassing the DLL/PDB cache
+        type: boolean
+        default: false
+      benchmark_parent:
+        description: Build the pinned revision's parent to benchmark reuse (no artifact)
         type: boolean
         default: false
 
@@ -36,15 +40,23 @@ jobs:
       # The workflow includes the pinned source, LLVM digest and all build flags.
       # Only an exact match may skip compilation. Never mix DLLs and PDBs.
       - name: Restore matching DLL and PDB
-        if: ${{ !inputs.rebuild }}
+        if: ${{ !inputs.rebuild && !inputs.benchmark_parent }}
         id: symbols
         uses: actions/cache/restore@v5
         with:
           path: .cache/ensia-symbols
-          key: symbols-x64-${{ steps.image.outputs.version }}-${{ env.ENSIA_COMMIT }}-${{ hashFiles('.github/workflows/plugin-symbols.yml', 'ci/cmake-preload.cmake', 'ci/ensia-llvm23-msvc-export.patch') }}
+          key: symbols-x64-${{ steps.image.outputs.version }}-${{ env.ENSIA_COMMIT }}-${{ hashFiles('.github/workflows/plugin-symbols.yml', 'ci/stage-llvm-sdk.py', 'ci/cmake-preload.cmake', 'ci/ensia-llvm23-msvc-export.patch') }}
+
+      - name: Restore LLVM library SDK
+        if: steps.symbols.outputs.cache-hit != 'true'
+        id: sdk
+        uses: actions/cache/restore@v5
+        with:
+          path: .toolchain/llvm-sdk
+          key: llvm-msvc-sdk-${{ env.LLVM_SHA256 }}-${{ hashFiles('ci/stage-llvm-sdk.py') }}
 
       - name: Restore official LLVM 23.1.7 cache
-        if: steps.symbols.outputs.cache-hit != 'true'
+        if: steps.symbols.outputs.cache-hit != 'true' && steps.sdk.outputs.cache-hit != 'true'
         id: llvm-cache
         uses: actions/cache/restore@v4
         with:
@@ -52,7 +64,7 @@ jobs:
           key: llvm-23.1.7-windows-x64-msvc-official-v1
 
       - name: Download and extract official LLVM 23.1.7
-        if: steps.symbols.outputs.cache-hit != 'true' && steps.llvm-cache.outputs.cache-hit != 'true'
+        if: steps.symbols.outputs.cache-hit != 'true' && steps.sdk.outputs.cache-hit != 'true' && steps.llvm-cache.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -77,17 +89,19 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Save official LLVM 23.1.7 cache
-        if: steps.symbols.outputs.cache-hit != 'true' && steps.llvm-cache.outputs.cache-hit != 'true'
+        if: steps.symbols.outputs.cache-hit != 'true' && steps.sdk.outputs.cache-hit != 'true' && steps.llvm-cache.outputs.cache-hit != 'true'
         uses: actions/cache/save@v4
         with:
           path: .toolchain/llvm-23.1.7
           key: llvm-23.1.7-windows-x64-msvc-official-v1
 
-      - name: Export LLVM_ROOT
-        if: steps.symbols.outputs.cache-hit != 'true'
+      - name: Stage LLVM library SDK
+        if: steps.symbols.outputs.cache-hit != 'true' && steps.sdk.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
-          "LLVM_ROOT=$env:GITHUB_WORKSPACE\.toolchain\llvm-23.1.7\clang+llvm-23.1.7-x86_64-pc-windows-msvc" >> $env:GITHUB_ENV
+          $root = ".toolchain\llvm-23.1.7\clang+llvm-23.1.7-x86_64-pc-windows-msvc"
+          python ci/stage-llvm-sdk.py $root .toolchain/llvm-sdk
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
       - name: Checkout Ensia fork
         if: steps.symbols.outputs.cache-hit != 'true'
@@ -96,8 +110,13 @@ jobs:
           repository: qqq694637644/ensia
           ref: ${{ env.ENSIA_COMMIT }}
           path: third_party/ensia-symbols
-          fetch-depth: 1
+          fetch-depth: ${{ inputs.benchmark_parent && 2 || 1 }}
           persist-credentials: false
+
+      - name: Select previous revision for cache measurement
+        if: inputs.benchmark_parent
+        shell: pwsh
+        run: git -C third_party/ensia-symbols checkout --detach HEAD~1
 
       - name: Apply MSVC plugin export compatibility patch
         if: steps.symbols.outputs.cache-hit != 'true'
@@ -173,25 +192,40 @@ jobs:
         with:
           arch: x64
 
+      - name: Set up sccache
+        if: steps.symbols.outputs.cache-hit != 'true'
+        uses: mozilla-actions/sccache-action@fc920bf0ec8de6ee65d409111f7ec508035751ba # v0.0.11
+        with:
+          version: v0.22.0
+
       - name: Build Ensia with PDB
         if: steps.symbols.outputs.cache-hit != 'true'
+        env:
+          SCCACHE_GHA_ENABLED: "on"
+          SCCACHE_GHA_VERSION: msvc-x64-${{ steps.image.outputs.version }}-${{ env.LLVM_SHA256 }}
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
           $source = Join-Path $env:GITHUB_WORKSPACE "third_party\ensia-symbols"
           $build = Join-Path $source "build-symbols"
-          $llvmDir = Join-Path $env:LLVM_ROOT "lib\cmake\llvm"
+          $llvmDir = Join-Path $env:GITHUB_WORKSPACE ".toolchain\llvm-sdk\lib\cmake\llvm"
           $preload = Join-Path $env:GITHUB_WORKSPACE "ci\cmake-preload.cmake"
           cmake -S $source -B $build -G Ninja `
             -DCMAKE_BUILD_TYPE=Release `
             -DLLVM_DIR="$llvmDir" `
             -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
-            -DCMAKE_CXX_FLAGS="/EHsc /GR- /O2 /Zi /utf-8" `
+            -DCMAKE_CXX_COMPILER_LAUNCHER=sccache `
+            -DCMAKE_MSVC_DEBUG_INFORMATION_FORMAT=Embedded `
+            -DCMAKE_CXX_FLAGS="/EHsc /GR- /O2 /utf-8" `
             -DCMAKE_SHARED_LINKER_FLAGS="/EXPORT:llvmGetPassPluginInfo /DEBUG" `
             -DCMAKE_PROJECT_INCLUDE_BEFORE="$preload"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $timer = [Diagnostics.Stopwatch]::StartNew()
           cmake --build $build --target Ensia --parallel 4
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          "Compile and link: $($timer.Elapsed.TotalSeconds) seconds"
+          sccache --show-stats | Tee-Object -FilePath $env:GITHUB_STEP_SUMMARY -Append
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
 
           $dll = Get-ChildItem $build -Recurse -Filter "Ensia.dll" | Select-Object -First 1
           $pdb = Get-ChildItem $build -Recurse -Filter "Ensia.pdb" | Select-Object -First 1
@@ -211,14 +245,23 @@ jobs:
             Get-FileHash $file.FullName -Algorithm SHA256 | Format-List
           }
 
+      # Cache the SDK only after CMake, compilation and linking have all passed.
+      - name: Save LLVM library SDK
+        if: steps.symbols.outputs.cache-hit != 'true' && steps.sdk.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: .toolchain/llvm-sdk
+          key: ${{ steps.sdk.outputs.cache-primary-key }}
+
       - name: Save matching DLL and PDB
-        if: ${{ !inputs.rebuild && steps.symbols.outputs.cache-hit != 'true' }}
+        if: ${{ !inputs.rebuild && !inputs.benchmark_parent && steps.symbols.outputs.cache-hit != 'true' }}
         uses: actions/cache/save@v5
         with:
           path: .cache/ensia-symbols
           key: ${{ steps.symbols.outputs.cache-primary-key }}
 
       - name: Upload symbol plugin
+        if: ${{ !inputs.benchmark_parent }}
         uses: actions/upload-artifact@v4
         with:
           name: ensia-llvm23-symbols
