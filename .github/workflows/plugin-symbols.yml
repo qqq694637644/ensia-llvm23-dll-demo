@@ -107,10 +107,20 @@ jobs:
           git -C third_party/ensia-symbols apply "$env:GITHUB_WORKSPACE/ci/ensia-llvm23-msvc-export.patch"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
+      # Reuse just the installed static libraries, headers and CMake configs on
+      # the same hosted image. Do not start vcpkg or fetch its tools on a hit.
+      - name: Restore installed LLVM dependencies
+        if: steps.symbols.outputs.cache-hit != 'true'
+        id: deps
+        uses: actions/cache/restore@v5
+        with:
+          path: ${{ runner.temp }}/llvm-deps/${{ env.VCPKG_TRIPLET }}
+          key: llvm-deps-v1-${{ env.VCPKG_TRIPLET }}-${{ env.VCPKG_PORTS }}-${{ steps.image.outputs.version }}-exact
+
       # vcpkg checks package ABI hashes even after an exact Actions cache hit.
       # Across runner updates only restore candidate archives, never installed files.
       - name: Restore vcpkg binary packages
-        if: steps.symbols.outputs.cache-hit != 'true'
+        if: steps.symbols.outputs.cache-hit != 'true' && steps.deps.outputs.cache-hit != 'true'
         id: packages
         uses: actions/cache/restore@v5
         with:
@@ -120,7 +130,7 @@ jobs:
             vcpkg-v1-${{ env.VCPKG_TRIPLET }}-${{ env.VCPKG_PORTS }}-
 
       - name: Install LLVM archive dependencies
-        if: steps.symbols.outputs.cache-hit != 'true'
+        if: steps.symbols.outputs.cache-hit != 'true' && steps.deps.outputs.cache-hit != 'true'
         shell: pwsh
         run: |
           $ErrorActionPreference = "Stop"
@@ -129,18 +139,33 @@ jobs:
           New-Item -ItemType Directory -Force -Path $archives | Out-Null
           $env:VCPKG_BINARY_SOURCES = "clear;files,$archives,readwrite"
           $ports = $env:VCPKG_PORTS.Split(' ')
-          & $vcpkg install @ports --triplet $env:VCPKG_TRIPLET
+          & $vcpkg install @ports --triplet $env:VCPKG_TRIPLET "--x-install-root=$env:RUNNER_TEMP\llvm-deps"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $prefix = Join-Path $env:VCPKG_INSTALLATION_ROOT "installed\$env:VCPKG_TRIPLET"
-          "CMAKE_PREFIX_PATH=$prefix" >> $env:GITHUB_ENV
-          "VCPKG_STATIC_PREFIX=$prefix" >> $env:GITHUB_ENV
 
       - name: Save vcpkg binary packages
-        if: steps.symbols.outputs.cache-hit != 'true' && steps.packages.outputs.cache-hit != 'true'
+        if: steps.symbols.outputs.cache-hit != 'true' && steps.deps.outputs.cache-hit != 'true' && steps.packages.outputs.cache-hit != 'true'
         uses: actions/cache/save@v5
         with:
           path: ${{ runner.temp }}/vcpkg-archives
           key: ${{ steps.packages.outputs.cache-primary-key }}
+
+      - name: Set LLVM dependency prefix
+        if: steps.symbols.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $prefix = Join-Path $env:RUNNER_TEMP "llvm-deps\$env:VCPKG_TRIPLET"
+          foreach ($path in 'include\zlib.h', 'include\zstd.h', 'share\libxml2', 'lib\*.lib') {
+            if (!(Test-Path (Join-Path $prefix $path))) { throw "Missing dependency: $path" }
+          }
+          "CMAKE_PREFIX_PATH=$prefix" >> $env:GITHUB_ENV
+          "VCPKG_STATIC_PREFIX=$prefix" >> $env:GITHUB_ENV
+
+      - name: Save installed LLVM dependencies
+        if: steps.symbols.outputs.cache-hit != 'true' && steps.deps.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v5
+        with:
+          path: ${{ runner.temp }}/llvm-deps/${{ env.VCPKG_TRIPLET }}
+          key: ${{ steps.deps.outputs.cache-primary-key }}
 
       - name: Use x64 MSVC environment
         if: steps.symbols.outputs.cache-hit != 'true'
