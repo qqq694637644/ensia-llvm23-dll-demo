@@ -91,10 +91,7 @@ def main() -> int:
     build_log = read_text(args.build_log)
     selftest_log = read_text(args.selftest_log)
 
-    pass_markers = re.findall(
-        r"\[OLLVM-Next\](?:\[\d+\])?\s*([A-Za-z0-9_]+)?", build_log
-    )
-    pass_names = sorted({name for name in pass_markers if name})
+    pass_names = sorted(set(re.findall(r"Running ([A-Za-z0-9_]+) On ", build_log)))
     marker_count = len(re.findall(r"\[OLLVM-Next\]", build_log))
     plugin_flag_seen = "-fpass-plugin" in build_log and "Ensia.dll" in build_log
     selftest_pass = "SELFTEST PASS" in selftest_log
@@ -110,6 +107,7 @@ def main() -> int:
         "obfuscated_is_dll": obfuscated["is_dll"],
         "plugin_flag_seen_in_build_log": plugin_flag_seen,
         "ensia_trace_seen_in_build_log": marker_count > 0,
+        "ensia_transform_ran_on_function": bool(pass_names),
         "obfuscated_text_larger_than_baseline": obf_text > base_text,
         "selftest_pass": selftest_pass,
     }
