@@ -24,9 +24,9 @@ jobs:
       - name: Checkout repository
         uses: actions/checkout@v4
 
-      - name: Cache official LLVM 23.1.7 toolchain
+      - name: Restore official LLVM 23.1.7 toolchain cache
         id: llvm-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: .toolchain/llvm-23.1.7
           key: llvm-23.1.7-windows-x64-msvc-official-v1
@@ -65,14 +65,21 @@ jobs:
             throw "LLVM extraction failed; clang-cl.exe missing"
           }
 
+      - name: Save official LLVM 23.1.7 toolchain cache
+        if: steps.llvm-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .toolchain/llvm-23.1.7
+          key: llvm-23.1.7-windows-x64-msvc-official-v1
+
       - name: Export LLVM_ROOT
         shell: pwsh
         run: |
           "LLVM_ROOT=$env:GITHUB_WORKSPACE\.toolchain\llvm-23.1.7\clang+llvm-23.1.7-x86_64-pc-windows-msvc" >> $env:GITHUB_ENV
 
-      - name: Cache built Ensia plugin
+      - name: Restore built Ensia plugin cache
         id: plugin-cache
-        uses: actions/cache@v4
+        uses: actions/cache/restore@v4
         with:
           path: .cache/ensia
           key: ensia-llvm-23.1.7-win64-${{ env.ENSIA_COMMIT }}-v1
@@ -140,6 +147,13 @@ jobs:
           $out = Join-Path $env:GITHUB_WORKSPACE ".cache\ensia"
           New-Item -ItemType Directory -Force -Path $out | Out-Null
           Copy-Item $dll.FullName (Join-Path $out "Ensia.dll") -Force
+
+      - name: Save built Ensia plugin cache
+        if: steps.plugin-cache.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: .cache/ensia
+          key: ensia-llvm-23.1.7-win64-${{ env.ENSIA_COMMIT }}-v1
 
       - name: Locate Ensia plugin
         shell: pwsh

@@ -65,7 +65,7 @@ zlib zstd libxml2 --triplet x64-windows-static
 /clang:-fpass-plugin=<path>/Ensia.dll
 ```
 
-加载插件。`ensia.toml` 使用保守的 i386 配置，仅启用替换、MBA、分块、字符串加密、常量加密和控制流平坦化；关闭反调试、反 Hook、向量混淆、混沌状态机和向量化路径。
+加载插件。`ensia.toml` 使用保守的 i386 配置：第一个可稳定工作的版本只启用经典控制流平坦化；替换、MBA、分块、字符串加密、常量加密、反调试、反 Hook、向量混淆和混沌状态机均关闭。
 
 ## 验证
 

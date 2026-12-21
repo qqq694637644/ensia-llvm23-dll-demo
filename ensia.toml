@@ -1,6 +1,7 @@
 # Conservative Ensia configuration for the Win32 x86 demo.
-# i386 is a Tier-2 target in Ensia, so anti-debug, anti-hook, vector and
-# chaos-state-machine transforms are intentionally left disabled here.
+# i386 is a Tier-2 target in Ensia. The first working build enables only
+# classic control-flow flattening; other passes are isolated behind separate
+# experiments because the x86-32 backend is more fragile than x86-64.
 [global]
 preset = "low"
 seed = "0xE2517A23"
@@ -9,28 +10,28 @@ trace = true
 demangle_names = true
 
 [passes.substitution]
-enabled = true
+enabled = false
 probability = 40
 iterations = 1
 
 [passes.mba]
-enabled = true
+enabled = false
 probability = 35
 layers = 1
 heuristic = true
 
 [passes.split_blocks]
-enabled = true
+enabled = false
 splits = 2
 stack_confusion = false
 
 [passes.string_encryption]
-enabled = true
+enabled = false
 probability = 100
 anti_dump = false
 
 [passes.constant_encryption]
-enabled = true
+enabled = false
 iterations = 1
 share_count = 2
 feistel = false
