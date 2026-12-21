@@ -159,10 +159,19 @@ jobs:
           $ErrorActionPreference = "Stop"
           New-Item -ItemType Directory -Force -Path artifacts | Out-Null
           & "$env:LLVM_ROOT\bin\clang-cl.exe" --version | Out-File -Encoding utf8 artifacts\clang-version.txt
+
+          $ninja = Join-Path $env:VSINSTALLDIR "Common7\IDE\CommonExtensions\Microsoft\CMake\Ninja\ninja.exe"
+          if (-not (Test-Path $ninja)) {
+            $ninja = (Get-Command ninja -ErrorAction SilentlyContinue).Source
+          }
+          if (-not $ninja) { throw "ninja.exe was not found" }
+          "Using Ninja: $ninja" | Tee-Object -FilePath artifacts\ninja-path.txt
+
           cmake -S . -B build -G Ninja `
             -DCMAKE_BUILD_TYPE=Release `
-            -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-ensia-x86.cmake `
-            -DENSIA_PLUGIN="$env:ENSIA_PLUGIN" 2>&1 | Tee-Object -FilePath artifacts\cmake-configure.log
+            "-DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-ensia-x86.cmake" `
+            "-DCMAKE_MAKE_PROGRAM=$ninja" `
+            "-DENSIA_PLUGIN=$env:ENSIA_PLUGIN" 2>&1 | Tee-Object -FilePath artifacts\cmake-configure.log
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
 
       - name: Build baseline and obfuscated DLLs
