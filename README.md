@@ -65,7 +65,7 @@ zlib zstd libxml2 --triplet x64-windows-static
 /clang:-fpass-plugin=<path>/Ensia.dll
 ```
 
-加载插件。实测 i386 上 Ensia 的控制流平坦化会产生错误代码，因此 `ensia.toml` 的稳定基线只启用字符串加密；替换、MBA、分块、常量加密、控制流平坦化、反调试、反 Hook、向量混淆和混沌状态机均关闭。
+加载插件。实测 i386 上 Ensia 的控制流平坦化与指令替换都会产生错误代码（`selftest` 能复现计算结果不一致），因此 `ensia.toml` 的稳定基线只启用字符串加密；替换、MBA、分块、常量加密、控制流平坦化、反调试、反 Hook、向量混淆和混沌状态机均关闭。
 
 ## 验证
 

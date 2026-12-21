@@ -10,7 +10,7 @@ trace = true
 demangle_names = true
 
 [passes.substitution]
-enabled = true
+enabled = false
 probability = 40
 iterations = 1
 
