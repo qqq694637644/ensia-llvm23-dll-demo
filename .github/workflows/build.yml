@@ -1,0 +1,209 @@
+name: Build Win32 DLL with Ensia LLVM 23
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+env:
+  LLVM_VERSION: 23.1.7
+  LLVM_URL: https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/clang%2Bllvm-23.1.7-x86_64-pc-windows-msvc.tar.zst
+  LLVM_SHA256: 525654af41500b4ead89a02f1657d23fc1351ffb3950a936155fd19bf77c5322
+  ENSIA_COMMIT: 4e1466b267ff554e5ac550d33c34a4cb5e177279
+  ENSIA_CONFIG: ${{ github.workspace }}/ensia.toml
+
+jobs:
+  build-win32-x86:
+    runs-on: windows-2022
+    timeout-minutes: 90
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Cache official LLVM 23.1.7 toolchain
+        id: llvm-cache
+        uses: actions/cache@v4
+        with:
+          path: .toolchain/llvm-23.1.7
+          key: llvm-23.1.7-windows-x64-msvc-official-v1
+
+      - name: Download and extract official LLVM 23.1.7
+        if: steps.llvm-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $archive = Join-Path $env:RUNNER_TEMP "llvm-23.1.7-win64.tar.zst"
+          Invoke-WebRequest -Uri $env:LLVM_URL -OutFile $archive
+          $actual = (Get-FileHash $archive -Algorithm SHA256).Hash.ToLowerInvariant()
+          if ($actual -ne $env:LLVM_SHA256.ToLowerInvariant()) {
+            throw "LLVM archive SHA256 mismatch: $actual"
+          }
+
+          $sevenZip = (Get-Command 7z -ErrorAction SilentlyContinue).Source
+          if (-not $sevenZip) {
+            $sevenZip = "C:\Program Files\7-Zip\7z.exe"
+          }
+          $stage = Join-Path $env:RUNNER_TEMP "llvm-23.1.7-stage"
+          if (Test-Path $stage) { Remove-Item -Recurse -Force $stage }
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          & $sevenZip x $archive "-o$stage" -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $tar = Get-ChildItem $stage -Filter "*.tar" | Select-Object -First 1
+          if (-not $tar) { throw "LLVM tar payload not found" }
+          $dest = Join-Path $env:GITHUB_WORKSPACE ".toolchain\llvm-23.1.7"
+          New-Item -ItemType Directory -Force -Path $dest | Out-Null
+          & $sevenZip x $tar.FullName "-o$dest" -y | Out-Null
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $root = Join-Path $dest "clang+llvm-23.1.7-x86_64-pc-windows-msvc"
+          if (-not (Test-Path (Join-Path $root "bin\clang-cl.exe"))) {
+            throw "LLVM extraction failed; clang-cl.exe missing"
+          }
+
+      - name: Export LLVM_ROOT
+        shell: pwsh
+        run: |
+          "LLVM_ROOT=$env:GITHUB_WORKSPACE\.toolchain\llvm-23.1.7\clang+llvm-23.1.7-x86_64-pc-windows-msvc" >> $env:GITHUB_ENV
+
+      - name: Cache built Ensia plugin
+        id: plugin-cache
+        uses: actions/cache@v4
+        with:
+          path: .cache/ensia
+          key: ensia-llvm-23.1.7-win64-${{ env.ENSIA_COMMIT }}-v1
+
+      - name: Checkout Ensia at pinned commit
+        if: steps.plugin-cache.outputs.cache-hit != 'true'
+        uses: actions/checkout@v4
+        with:
+          repository: Apich-Organization/ensia
+          ref: ${{ env.ENSIA_COMMIT }}
+          path: third_party/ensia
+          fetch-depth: 1
+          persist-credentials: false
+
+      - name: Install LLVM archive dependencies
+        if: steps.plugin-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $vcpkg = Join-Path $env:VCPKG_INSTALLATION_ROOT "vcpkg.exe"
+          & $vcpkg install zlib zstd libxml2 --triplet x64-windows-static
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $prefix = Join-Path $env:VCPKG_INSTALLATION_ROOT "installed\x64-windows-static"
+          "CMAKE_PREFIX_PATH=$prefix" >> $env:GITHUB_ENV
+          "VCPKG_STATIC_PREFIX=$prefix" >> $env:GITHUB_ENV
+
+      - name: Use x64 MSVC environment for plugin build
+        if: steps.plugin-cache.outputs.cache-hit != 'true'
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x64
+
+      - name: Build Ensia plugin
+        if: steps.plugin-cache.outputs.cache-hit != 'true'
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $source = Join-Path $env:GITHUB_WORKSPACE "third_party\ensia"
+          $build = Join-Path $source "build-plugin"
+          $llvmDir = Join-Path $env:LLVM_ROOT "lib\cmake\llvm"
+          $preload = Join-Path $env:GITHUB_WORKSPACE "ci\cmake-preload.cmake"
+
+          cmake -S $source -B $build -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DLLVM_DIR="$llvmDir" `
+            -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
+            -DCMAKE_PROJECT_INCLUDE_BEFORE="$preload"
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          cmake --build $build --target Ensia --parallel 4
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          $dll = Get-ChildItem $build -Recurse -Filter "Ensia.dll" | Select-Object -First 1
+          if (-not $dll) { throw "Ensia.dll was not produced" }
+          $out = Join-Path $env:GITHUB_WORKSPACE ".cache\ensia"
+          New-Item -ItemType Directory -Force -Path $out | Out-Null
+          Copy-Item $dll.FullName (Join-Path $out "Ensia.dll") -Force
+
+      - name: Locate Ensia plugin
+        shell: pwsh
+        run: |
+          $plugin = Join-Path $env:GITHUB_WORKSPACE ".cache\ensia\Ensia.dll"
+          if (-not (Test-Path $plugin)) { throw "Ensia.dll is missing" }
+          "ENSIA_PLUGIN=$plugin" >> $env:GITHUB_ENV
+
+      - name: Use x86 MSVC environment for DLL build
+        uses: ilammy/msvc-dev-cmd@v1
+        with:
+          arch: x86
+
+      - name: Configure demo
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          New-Item -ItemType Directory -Force -Path artifacts | Out-Null
+          & "$env:LLVM_ROOT\bin\clang-cl.exe" --version | Out-File -Encoding utf8 artifacts\clang-version.txt
+          cmake -S . -B build -G Ninja `
+            -DCMAKE_BUILD_TYPE=Release `
+            -DCMAKE_TOOLCHAIN_FILE=cmake/toolchain-ensia-x86.cmake `
+            -DENSIA_PLUGIN="$env:ENSIA_PLUGIN" 2>&1 | Tee-Object -FilePath artifacts\cmake-configure.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Build baseline and obfuscated DLLs
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          cmake --build build --verbose 2>&1 | Tee-Object -FilePath artifacts\build.log
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Run Win32 runtime selftest
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          $output = & .\build\selftest.exe .\build\demo_baseline.dll .\build\demo_obfuscated.dll 2>&1
+          $code = $LASTEXITCODE
+          $output | Tee-Object -FilePath artifacts\selftest.log
+          if ($code -ne 0) { exit $code }
+
+      - name: Disassemble artifacts
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          & "$env:LLVM_ROOT\bin\llvm-objdump.exe" -d --no-show-raw-insn build\demo_baseline.dll 2>&1 | Out-File -Encoding utf8 artifacts\demo_baseline.disasm.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:LLVM_ROOT\bin\llvm-objdump.exe" -d --no-show-raw-insn build\demo_obfuscated.dll 2>&1 | Out-File -Encoding utf8 artifacts\demo_obfuscated.disasm.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:LLVM_ROOT\bin\llvm-readobj.exe" --file-headers build\demo_baseline.dll 2>&1 | Out-File -Encoding utf8 artifacts\demo_baseline.headers.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & "$env:LLVM_ROOT\bin\llvm-readobj.exe" --file-headers build\demo_obfuscated.dll 2>&1 | Out-File -Encoding utf8 artifacts\demo_obfuscated.headers.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Verify x86, runtime equivalence and obfuscation evidence
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = "Stop"
+          python scripts\verify.py `
+            --baseline build\demo_baseline.dll `
+            --obfuscated build\demo_obfuscated.dll `
+            --build-log artifacts\build.log `
+            --selftest-log artifacts\selftest.log `
+            --out artifacts\verification.json
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+      - name: Upload DLLs, plugin, logs and verification
+        uses: actions/upload-artifact@v4
+        with:
+          name: ensia-llvm23-win32-x86-dll-demo
+          if-no-files-found: error
+          path: |
+            artifacts
+            build/demo_baseline.dll
+            build/demo_obfuscated.dll
+            build/selftest.exe
+            .cache/ensia/Ensia.dll

@@ -1,0 +1,71 @@
+# Conservative Ensia configuration for the Win32 x86 demo.
+# i386 is a Tier-2 target in Ensia, so anti-debug, anti-hook, vector and
+# chaos-state-machine transforms are intentionally left disabled here.
+[global]
+preset = "low"
+seed = "0xE2517A23"
+verbose = true
+trace = true
+demangle_names = true
+
+[passes.substitution]
+enabled = true
+probability = 40
+iterations = 1
+
+[passes.mba]
+enabled = true
+probability = 35
+layers = 1
+heuristic = true
+
+[passes.split_blocks]
+enabled = true
+splits = 2
+stack_confusion = false
+
+[passes.string_encryption]
+enabled = true
+probability = 100
+anti_dump = false
+
+[passes.constant_encryption]
+enabled = true
+iterations = 1
+share_count = 2
+feistel = false
+substitute_xor = false
+globalize = false
+
+[passes.flattening]
+enabled = true
+
+[passes.bcf]
+enabled = false
+
+[passes.chaos_state_machine]
+enabled = false
+nested_dispatch = false
+
+[passes.vector_obfuscation]
+enabled = false
+
+[passes.indirect_branch]
+enabled = false
+
+[passes.function_wrapper]
+enabled = false
+
+[passes.function_call_obfuscate]
+enabled = false
+
+[passes.anti_hooking]
+enabled = false
+direct_syscall = false
+check_integrity = false
+
+[passes.anti_debugging]
+enabled = false
+
+[passes.anti_class_dump]
+enabled = false

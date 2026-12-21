@@ -1,0 +1,12 @@
+build/
+artifacts/
+.cache/
+.toolchain/
+third_party/
+*.dll
+*.exe
+*.obj
+*.pdb
+*.ilib
+*.log
+__pycache__/
