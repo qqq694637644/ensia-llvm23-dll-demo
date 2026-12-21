@@ -9,7 +9,7 @@ permissions:
 env:
   LLVM_URL: https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/clang%2Bllvm-23.1.7-x86_64-pc-windows-msvc.tar.zst
   LLVM_SHA256: 525654af41500b4ead89a02f1657d23fc1351ffb3950a936155fd19bf77c5322
-  ENSIA_COMMIT: 0aaeb5c40a8f95fcca9d33d3c415528ef730d326
+  ENSIA_COMMIT: 3772106fc8b0c9a3c75942ac6390b634eccefeba
 
 jobs:
   build-symbols:
