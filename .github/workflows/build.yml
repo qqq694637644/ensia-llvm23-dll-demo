@@ -127,7 +127,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Release `
             -DLLVM_DIR="$llvmDir" `
             -DCMAKE_MSVC_RUNTIME_LIBRARY=MultiThreaded `
-            -DCMAKE_CXX_FLAGS="/GR- /O2" `
+            -DCMAKE_CXX_FLAGS="/EHsc /GR- /O2" `
             -DCMAKE_SHARED_LINKER_FLAGS="/EXPORT:llvmGetPassPluginInfo" `
             -DCMAKE_PROJECT_INCLUDE_BEFORE="$preload"
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
