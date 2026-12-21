@@ -13,7 +13,8 @@ env:
   LLVM_VERSION: 23.1.7
   LLVM_URL: https://github.com/llvm/llvm-project/releases/download/llvmorg-23.1.7/clang%2Bllvm-23.1.7-x86_64-pc-windows-msvc.tar.zst
   LLVM_SHA256: 525654af41500b4ead89a02f1657d23fc1351ffb3950a936155fd19bf77c5322
-  ENSIA_COMMIT: 4e1466b267ff554e5ac550d33c34a4cb5e177279
+  ENSIA_REPO: qqq694637644/ensia
+  ENSIA_COMMIT: f1885bad8b031de94323062065d013bf31a78d2f
   ENSIA_CONFIG: ${{ github.workspace }}/ensia.toml
 
 jobs:
@@ -88,7 +89,7 @@ jobs:
         if: steps.plugin-cache.outputs.cache-hit != 'true'
         uses: actions/checkout@v4
         with:
-          repository: Apich-Organization/ensia
+          repository: ${{ env.ENSIA_REPO }}
           ref: ${{ env.ENSIA_COMMIT }}
           path: third_party/ensia
           fetch-depth: 1

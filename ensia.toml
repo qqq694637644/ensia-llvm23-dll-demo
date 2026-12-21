@@ -1,7 +1,7 @@
 # Conservative Ensia configuration for the Win32 x86 demo.
-# i386 is a Tier-2 target in Ensia. Control-flow flattening was found to
-# miscompile on this target, so the stable baseline enables only string
-# encryption; other passes remain isolated for separate experiments.
+# i386 is a Tier-2 target in Ensia. This config tests the fork's fix for
+# opaque-barrier register clobbers: only classic control-flow flattening is
+# enabled so the result is attributable to that pass.
 [global]
 preset = "low"
 seed = "0xE2517A23"
@@ -26,7 +26,7 @@ splits = 2
 stack_confusion = false
 
 [passes.string_encryption]
-enabled = true
+enabled = false
 probability = 100
 anti_dump = false
 
@@ -39,7 +39,7 @@ substitute_xor = false
 globalize = false
 
 [passes.flattening]
-enabled = false
+enabled = true
 
 [passes.bcf]
 enabled = false
