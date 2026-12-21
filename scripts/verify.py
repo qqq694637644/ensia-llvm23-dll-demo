@@ -108,6 +108,7 @@ def main() -> int:
         "plugin_flag_seen_in_build_log": plugin_flag_seen,
         "ensia_trace_seen_in_build_log": marker_count > 0,
         "ensia_transform_ran_on_function": bool(pass_names),
+        "control_flow_flattening_applied": "ControlFlowFlattening" in pass_names,
         "obfuscated_text_larger_than_baseline": obf_text > base_text,
         "selftest_pass": selftest_pass,
     }

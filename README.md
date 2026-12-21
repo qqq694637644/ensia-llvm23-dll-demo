@@ -28,13 +28,21 @@ clang+llvm-23.1.7-x86_64-pc-windows-msvc.tar.zst
 
 下载后校验固定的 SHA-256，再解压到 `.toolchain/llvm-23.1.7/`。整个解压目录由 `actions/cache` 缓存，后续运行直接恢复。
 
-### 2. Ensia 插件
+### 2. Ensia 插件（i386 修复 fork）
 
-Ensia 固定在提交：
+使用 fork：
 
 ```text
-4e1466b267ff554e5ac550d33c34a4cb5e177279
+repo: qqq694637644/ensia
+branch: fix/i386-obfuscation
+commit: f1885bad8b031de94323062065d013bf31a78d2f
 ```
+
+上游依赖锁定在 `4e1466b267ff554e5ac550d33c34a4cb5e177279`。fork 只增加了 i386 修复：
+
+- `obfuscation/Utils.cpp` 的 `insertOpaqueBarrierImpl` 原先在 x86 上也使用 `~{rax},~{rcx}` clobber。i386 上这会让 `eax/ecx` 不在 clobber 集合中，代码生成会把活跃值保留在这些寄存器里，经过 opaque barrier 后被破坏。
+- x86 分支改用 `~{eax},~{ecx}`。
+- Windows x86 的 barrier 改为纯寄存器自抵消序列，避开 Linux glibc 的 `%gs:0x14` canary 地址。
 
 插件使用 runner 上的 MSVC x64 环境编译。由于官方 LLVM 23 Windows 包没有随包提供 zlib、zstd、libxml2 静态库，流程使用 runner 预装的 vcpkg 安装：
 
@@ -65,7 +73,7 @@ zlib zstd libxml2 --triplet x64-windows-static
 /clang:-fpass-plugin=<path>/Ensia.dll
 ```
 
-加载插件。实测 i386 上 Ensia 的控制流平坦化与指令替换都会产生错误代码（`selftest` 能复现计算结果不一致），因此 `ensia.toml` 的稳定基线只启用字符串加密；替换、MBA、分块、常量加密、控制流平坦化、反调试、反 Hook、向量混淆和混沌状态机均关闭。
+加载插件。`ensia.toml` 当前只启用经典控制流平坦化（`ControlFlowFlattening`），用于单独验证 fork 的 i386 barrier 修复；字符串加密、替换、MBA、分块、常量加密、反调试、反 Hook、向量混淆和混沌状态机均关闭。
 
 ## 验证
 
@@ -75,6 +83,7 @@ zlib zstd libxml2 --triplet x64-windows-static
 - 两个文件均带 DLL 标志
 - 混淆版 `.text` 段大于普通版
 - 编译日志包含 `-fpass-plugin` 和 Ensia trace 标记
+- 编译日志实际出现 `Running ControlFlowFlattening On ...`，确认平坦化真的运行
 - 32 位 `selftest.exe` 加载两个 DLL，对导出的 `DemoCompute` 和 `DemoBanner` 做结果对照，输出 `SELFTEST PASS`
 
 ## 手动运行
@@ -83,5 +92,6 @@ zlib zstd libxml2 --triplet x64-windows-static
 
 ## 说明
 
-- Ensia 的 i386 支持等级是 Tier 2，首个示例有意避开高强度反调试和向量路径。
+- Ensia 的 i386 支持等级是 Tier 2，当前示例只验证控制流平坦化；其余 Pass 仍需逐个验证。
+- fork 的修复分支：<https://github.com/qqq694637644/ensia/tree/fix/i386-obfuscation>
 - Ensia 使用 AGPL-3.0 许可证。使用或分发其代码前请阅读上游许可证。
